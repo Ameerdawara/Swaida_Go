@@ -19,7 +19,7 @@ class AdminHistoricalPaymentController extends Controller
     // ══════════════════════════════════════════════════════════
     public function subscribersList()
     {
-        $subscribers = User::where('role', 'subscriber')
+        $subscribers = User::notDeleted()->where('role', 'subscriber')
             ->with('subscription')
             ->get()
             ->map(function (User $user) {
@@ -46,7 +46,7 @@ class AdminHistoricalPaymentController extends Controller
     {
         $year = (int) ($request->query('year', Carbon::now()->year));
 
-        $user = User::with(['subscription.payments' => function ($q) use ($year) {
+        $user = User::notDeleted()->with(['subscription.payments' => function ($q) use ($year) {
             $q->where('year', $year);
         }])->findOrFail($userId);
 
@@ -120,7 +120,7 @@ class AdminHistoricalPaymentController extends Controller
             'entries.*.months.required'  => 'يجب تحديد شهر واحد على الأقل.',
         ]);
 
-        $user         = User::findOrFail($request->user_id);
+        $user         = User::notDeleted()->findOrFail($request->user_id);
 $subscription = Subscription::where('user_id', $user->id)->first();
         if (!$subscription) {
             return response()->json(['message' => 'لا يوجد اشتراك لهذا المشترك'], 404);
@@ -144,6 +144,7 @@ $monthlyAmountToSave = $request->custom_amount ?? ($subscription ? $subscription
                     $payment = Payment::where('subscription_id', $subscription->id)
                         ->where('year', $year)
                         ->where('month_number', $monthNumber)
+                        ->lockForUpdate()
                         ->first();
 
                     if ($payment) {
@@ -152,6 +153,7 @@ $monthlyAmountToSave = $request->custom_amount ?? ($subscription ? $subscription
 
                         $payment->status  = 'paid';
                         $payment->paid_at = $paidAt;
+                        $payment->source  = 'historical';
                         $payment->note    = $request->note ?? 'تسجيل يدوي بواسطة المدير';
                         $payment->save();
                         $markedCount++;
@@ -165,6 +167,7 @@ $monthlyAmountToSave = $request->custom_amount ?? ($subscription ? $subscription
                             'amount'               => $monthlyAmountToSave,
                             'status'               => 'paid',
                             'paid_at'              => $paidAt,
+                            'source'               => 'historical',
                             'note'                 => $request->note ?? 'تسجيل يدوي بواسطة المدير',
                         ]);
                         $createdCount++;
@@ -176,7 +179,7 @@ $monthlyAmountToSave = $request->custom_amount ?? ($subscription ? $subscription
             // تحديث رصيد صندوق التطبيق
            // تحديث رصيد صندوق التطبيق (بدون مشاكل mass assignment على id)
 if ($totalAmount > 0) {
-    $appFund = AppFund::find(1);
+    $appFund = AppFund::lockForUpdate()->find(1);
     if (!$appFund) {
         $appFund = new AppFund();
         $appFund->id = 1;
@@ -199,11 +202,10 @@ if ($totalAmount > 0) {
 
         } catch (\Throwable $e) {
     DB::rollBack();
+    \Illuminate\Support\Facades\Log::error('[markHistoricalPaid] ' . $e->getMessage());
+    // لا نُرجع مسار الملف ولا رقم السطر للعميل (تسريب معلومات داخلية)
     return response()->json([
         'message' => 'فشل تسجيل المدفوعات',
-        'error'   => $e->getMessage(),
-        'file'    => $e->getFile(),
-        'line'    => $e->getLine(),
     ], 500);
 }
     }

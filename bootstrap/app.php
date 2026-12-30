@@ -3,6 +3,8 @@
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
+use Illuminate\Http\Request;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -17,5 +19,21 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        //
+        // مسارات /api تُرجع JSON دائماً (401/403/422...) حتى لو لم يُرسل العميل
+        // الهيدر Accept: application/json. بدونه كان الطلب غير المصادَق يُحوَّل إلى
+        // route('login') غير المعرَّف فيظهر 500 بدل 401.
+        $exceptions->shouldRenderJsonWhen(function (Request $request, Throwable $e) {
+            return $request->is('api/*') || $request->expectsJson();
+        });
+
+        // رسالة عربية عند تجاوز حد المحاولات (تسجيل الدخول، الملف الشخصي، إعادة التعيين...)
+        $exceptions->render(function (ThrottleRequestsException $e, Request $request) {
+            if ($request->is('api/*')) {
+                return response()->json(
+                    ['message' => 'محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.'],
+                    429,
+                    $e->getHeaders()
+                );
+            }
+        });
     })->create();
