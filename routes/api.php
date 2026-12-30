@@ -172,19 +172,20 @@ if (app()->environment('local')) {
             ['Content-Type' => 'text/html; charset=UTF-8']
         );
     });
-
-    // مسار النجاح — Flutter يكتشف /payment/success بالـ URL ويتنقل لـ /confirmation
-    // هذا المسار لا يُعالج الدفع (تم ذلك في mock-confirm) بل فقط للـ redirect
-    Route::get('/payment/success', function (Request $request) {
-        return response(
-            '<h3 style="text-align:center;margin-top:40px;font-family:Arial;color:#2d6a4f">تم الدفع بنجاح ✅</h3>',
-            200,
-            ['Content-Type' => 'text/html; charset=UTF-8']
-        );
-    });
 }
 // ───────────────────────────────────────────────────────────
 
+
+// صفحة العودة من Tap بعد الدفع (تعمل في كل البيئات).
+// لا تعالج الدفع: التسجيل يتم عبر الـ webhook فقط.
+Route::get('/payment/success', function () {
+    return response(
+        '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+        . '<h3 dir="rtl" style="text-align:center;margin-top:40px;font-family:Arial">انتهت عملية الدفع. عد إلى التطبيق للتحقق.</h3>',
+        200,
+        ['Content-Type' => 'text/html; charset=UTF-8']
+    );
+});
 
 // -----------------------------------------------------------
 // 2. المسارات المحمية - للمشتركين (Authenticated Users)
