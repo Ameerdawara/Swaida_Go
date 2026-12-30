@@ -10,36 +10,13 @@ use App\Http\Controllers\AppFundController;
 use App\Http\Controllers\CharityFundController;
 use App\Http\Controllers\FundTransferController;
 use App\Http\Controllers\SettingController;
-use App\Http\Controllers\Admincontroller;
+use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AdminHistoricalPaymentController;
+use App\Http\Controllers\AdminStaffController;
+use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\PasswordResetController;
 use App\Models\Payment;
 use App\Models\User;
-Route::get('/test-paddle', function () {
-    $response = \Illuminate\Support\Facades\Http::withHeaders([
-        'Authorization' => 'Bearer ' . config('services.tap.secret_key'),
-        'Content-Type'  => 'application/json',
-    ])->get('https://api.tap.company/v2/charges');
-
-    return response()->json([
-        'status' => $response->status(),
-        'body'   => $response->json(),
-        'key'    => config('services.tap.secret_key'),
-    ]);
-});
-Route::get('/test-admin-notify', function () {
-    $admin = \App\Models\User::where('role', 'admin')->first();
-    
-    $fcmService = app(\App\Services\FCMService::class);
-    
-    $fcmService->sendToDevice(
-        $admin->fcm_token,
-        'تجربة إشعار أدمن',
-        'هذا إشعار تجريبي للأدمن',
-        ['type' => 'test']
-    );
-    
-    return 'تم الإرسال للأدمن: ' . $admin->full_name;
-});
 /*
 |--------------------------------------------------------------------------
 | API Routes - Swaida Go
@@ -66,6 +43,15 @@ Route::get('/email/verify/{id}/{hash}', function (Request $request, $id, $hash) 
     }
     return response()->json(['message' => 'تم توثيق البريد الإلكتروني بنجاح.'], 200);
 })->middleware(['signed'])->name('verification.verify');
+
+// تأكيد تغيير البريد من الملف الشخصي (رابط موقَّع يصل للبريد الجديد)
+Route::get('/email/change/verify/{id}/{hash}', [ProfileController::class, 'verifyEmailChange'])
+    ->middleware(['signed', 'throttle:20,1'])
+    ->name('email.change.verify');
+
+// نسيت كلمة المرور: رمز من 6 أرقام عبر البريد
+Route::post('/auth/forgot-password', [PasswordResetController::class, 'sendCode'])->middleware('throttle:5,1');
+Route::post('/auth/reset-password',  [PasswordResetController::class, 'reset'])->middleware('throttle:10,1');
 
 Route::get('/auth/email-verification-status', [AuthController::class, 'checkEmailVerificationStatus']);
 Route::post('/auth/resend-email-verification', [AuthController::class, 'resendEmailVerification']);
@@ -244,6 +230,7 @@ Route::post('/notifications/{id}/read', function (Request $request, $id) {
             'id'        => $user->id,
             'full_name' => $user->full_name,
             'email'     => $user->email,
+            'pending_email' => $user->pending_email,
             'phone'     => $user->phone,
             'joined_at' => $user->created_at->toDateString(),
 
@@ -253,7 +240,10 @@ Route::post('/notifications/{id}/read', function (Request $request, $id) {
                 'monthly_amount' => (float) $user->subscription->monthly_amount,
                 'start_date'     => $user->subscription->start_date,
 
-                'months' => $user->subscription->payments->map(fn($p) => [
+                'months' => $user->subscription->payments
+                    ->where('year', (int) now()->year)
+                    ->sortBy('month_number')
+                    ->map(fn($p) => [
                     'month_number' => $p->month_number,
                     'month_name'   => ($monthNames[$p->month_number] ?? 'شهر') . ' ' . $p->year,
                     'status'       => Payment::getStatus($p->month_number, $p->year, $p->paid_at),
@@ -276,7 +266,15 @@ Route::post('/notifications/{id}/read', function (Request $request, $id) {
         ]);
     });
 
+    // الملف الشخصي (لكل المستخدمين المسجَّلين)
+    Route::patch('/profile',          [ProfileController::class, 'update']);
+    Route::post('/profile/password',  [ProfileController::class, 'changePassword'])->middleware('throttle:5,1');
+    Route::post('/profile/email',     [ProfileController::class, 'requestEmailChange'])->middleware('throttle:5,1');
+
     Route::post('/update-fcm-token', [AuthController::class, 'updateFcmToken']);
+
+    // حذف الحساب (POST وليس DELETE: بعض الاستضافات تحجب جسم DELETE)
+    Route::post('/account/delete', [AuthController::class, 'deleteAccount'])->middleware('throttle:5,1');
 
     Route::post('/logout', function (Request $request) {
         $request->user()->currentAccessToken()->delete();
@@ -286,6 +284,12 @@ Route::post('/notifications/{id}/read', function (Request $request, $id) {
     Route::prefix('subscription')->group(function () {
         Route::post('/', [SubscriptionController::class, 'store']);
         Route::get('/',  [SubscriptionController::class, 'show']);
+        Route::post('/change-preview', [SubscriptionController::class, 'previewChange'])->middleware('throttle:30,1');
+        Route::post('/change',         [SubscriptionController::class, 'change'])->middleware('throttle:10,1');
+        // بداية سنة جديدة: دفع المتأخرات ثم تجديد / تغيير / إيقاف
+        Route::get('/year-status',     [SubscriptionController::class, 'yearStatus']);
+        Route::post('/renew',          [SubscriptionController::class, 'renew'])->middleware('throttle:10,1');
+        Route::post('/stop',           [SubscriptionController::class, 'stop'])->middleware('throttle:10,1');
     });
 
     Route::prefix('payment')->group(function () {
@@ -299,22 +303,36 @@ Route::post('/notifications/{id}/read', function (Request $request, $id) {
     // 3. مسارات الإدارة - للمدير فقط
     // -----------------------------------------------------------
 
-    Route::middleware('can:admin-only')->prefix('admin')->group(function () {
-        Route::get('/dashboard-stats',    [Admincontroller::class, 'dashboardStats']);
-        Route::get('/subscribers-report', [Admincontroller::class, 'subscribersReport']);
-        Route::get('/fund-summary',       [Admincontroller::class, 'fundSummary']);
-        Route::get('/fund-transfers',     [Admincontroller::class, 'fundTransfers']);
-        Route::post('/fund-transfers',    [FundTransferController::class, 'store']);
-        Route::get('/app-fund',           [AppFundController::class, 'index']);
-        Route::get('/charity-fund',       [CharityFundController::class, 'index']);
-        Route::get('/transfers-history',  [FundTransferController::class, 'index']);
-   Route::get('/subscribers-list', [AdminHistoricalPaymentController::class, 'subscribersList']);
-    Route::get('/subscriber-payments/{userId}', [AdminHistoricalPaymentController::class, 'subscriberPayments']);
-    Route::post('/mark-historical-paid', [AdminHistoricalPaymentController::class, 'markHistoricalPaid']);
+    Route::prefix('admin')->group(function () {
+
+        // قراءة التقارير واللوحة — أدمن + محاسب
+        Route::middleware('can:staff-read')->group(function () {
+            Route::get('/dashboard-stats',    [AdminController::class, 'dashboardStats']);
+            Route::get('/subscribers-report', [AdminController::class, 'subscribersReport']);
+            Route::get('/fund-summary',       [AdminController::class, 'fundSummary']);
+            Route::get('/fund-transfers',     [AdminController::class, 'fundTransfers']);
+            Route::get('/yearly-report',      [AdminController::class, 'yearlyReport']);
+            Route::get('/report-years',       [AdminController::class, 'reportYears']);
+            Route::get('/app-fund',           [AppFundController::class, 'index']);
+            Route::get('/charity-fund',       [CharityFundController::class, 'index']);
+            Route::get('/transfers-history',  [FundTransferController::class, 'index']);
+            Route::get('/subscribers-list',   [AdminHistoricalPaymentController::class, 'subscribersList']);
+            Route::get('/subscriber-payments/{userId}', [AdminHistoricalPaymentController::class, 'subscriberPayments']);
         });
 
-    Route::middleware('IsAdmin')->prefix('admin')->group(function () {
-        Route::post('/settings/commission', [SettingController::class, 'updateCommission']);
-        Route::post('/payments/mark-manual-paid', [PaymentController::class, 'markPreviousMonthsAsPaid']);
+        // العمليات المالية — أدمن فقط
+        Route::middleware('can:staff-finance')->group(function () {
+            Route::post('/fund-transfers',            [FundTransferController::class, 'store']);
+            Route::post('/mark-historical-paid',      [AdminHistoricalPaymentController::class, 'markHistoricalPaid']);
+            Route::post('/payments/mark-manual-paid', [PaymentController::class, 'markPreviousMonthsAsPaid']);
+        });
+
+        // الأدمن فقط — العمولة وإدارة حسابات الموظفين
+        Route::middleware('IsAdmin')->group(function () {
+            Route::post('/settings/commission', [SettingController::class, 'updateCommission']);
+            Route::get('/staff',                [AdminStaffController::class, 'index']);
+            Route::post('/staff',               [AdminStaffController::class, 'store']);
+            Route::patch('/staff/{id}',         [AdminStaffController::class, 'update']);
+        });
     });
 });

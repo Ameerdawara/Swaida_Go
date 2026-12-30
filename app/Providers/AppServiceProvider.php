@@ -8,21 +8,20 @@ use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
 {
-    /**
-     * Register any application services.
-     */
     public function register(): void
     {
         //
     }
 
-    /**
-     * Bootstrap any application services.
-     */
     public function boot(): void
     {
-        Gate::define('admin-only', function (User $user) {
-        return $user->role === 'admin'; // التأكد من أن المستخدم مدير[cite: 1]
-    });
+        // الأدمن فقط: العمولة وإدارة حسابات الموظفين
+        Gate::define('admin-only', fn (User $user) => $user->isAdmin());
+
+        // قراءة التقارير واللوحة: أدمن + محاسب
+        Gate::define('staff-read', fn (User $user) => $user->isStaff());
+
+        // العمليات المالية (تحويل، تسجيل دفعات): أدمن فقط
+        Gate::define('staff-finance', fn (User $user) => $user->canManageFinance());
     }
 }

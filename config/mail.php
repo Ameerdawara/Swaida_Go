@@ -14,7 +14,8 @@ return [
     |
     */
 
-    'default' => env('MAIL_MAILER', 'log'),
+    // الافتراضي smtp: عند غياب MAIL_MAILER من .env كان 'log' يمنع إرسال أي بريد ويكتب الرسائل (ورموز إعادة التعيين) في السجل بصمت
+    'default' => env('MAIL_MAILER', 'smtp'),
 
     /*
     |--------------------------------------------------------------------------
@@ -47,13 +48,7 @@ return [
     'password' => env('MAIL_PASSWORD'),
     'timeout' => null,
     'local_domain' => env('MAIL_EHLO_DOMAIN', parse_url((string) env('APP_URL', 'http://localhost'), PHP_URL_HOST)),
-    'stream' => [
-        'ssl' => [
-            'allow_self_signed' => true,
-            'verify_peer' => false,
-            'verify_peer_name' => false,
-        ],
-    ],
+    
 ],
 
         'ses' => [
@@ -116,10 +111,6 @@ return [
     | used globally for all emails that are sent by your application.
     |
     */
-    'resend' => [
-    'transport' => 'resend',
-],
-
     'from' => [
         'address' => env('MAIL_FROM_ADDRESS', 'hello@example.com'),
         'name' => env('MAIL_FROM_NAME', env('APP_NAME', 'Laravel')),

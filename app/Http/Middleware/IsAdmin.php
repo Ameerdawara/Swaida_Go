@@ -10,12 +10,11 @@ class IsAdmin
 {
     public function handle(Request $request, Closure $next): Response
     {
-        // التحقق من أن المستخدم مسجل دخول وأن دوره 'admin'
-        if ($request->user() && $request->user()->role === 'admin') {
+        // أدمن مفعّل فقط
+        if ($request->user() && $request->user()->isAdmin()) {
             return $next($request);
         }
 
-        // إذا لم يكن مديراً، نرجع خطأ 403 (غير مصرح له)
         return response()->json(['message' => 'غير مصرح لك بالوصول لهذه الصفحة.'], 403);
     }
 }
